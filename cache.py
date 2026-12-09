@@ -1,18 +1,18 @@
 from similarity import cosine_similarity
-from database import save_cache, load_cache, DB_PATH
+from database import save_cache, load_cache
 
-def add_to_cache(query, answer, embedding, db_path=DB_PATH):
-    save_cache(query, answer, embedding, db_path)
+def add_to_cache(query, answer, embedding):
+    save_cache(query, answer, embedding)
 
-def search_cache(query_embedding, threshold=0.85,
-                 db_path=DB_PATH):
+def search_cache(query_embedding, threshold=0.85):
 
-    cache = load_cache(db_path)
+    cache = load_cache()
 
     highest = -1.0
     best_entry = None
 
     for entry in cache:
+
         if entry["embedding"].shape != query_embedding.shape:
             continue
 

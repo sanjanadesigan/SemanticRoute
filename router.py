@@ -1,7 +1,7 @@
 import re
 
-SMALL_MODEL = "qwen2.5:0.5b"
-LARGE_MODEL = "qwen2.5:3b"
+SMALL_MODEL = "openai/gpt-4.1-nano"
+LARGE_MODEL = "openai/gpt-4.1-mini"
 
 def calculate_complexity(query):
     weights = {
@@ -29,14 +29,12 @@ def calculate_complexity(query):
     return score
 
 def select_model(query):
-    score = calculate_complexity(query)
-
-    if score >= 3:
+    if calculate_complexity(query) >= 3:
         return LARGE_MODEL
 
     return SMALL_MODEL
 
 if __name__ == "__main__":
     query = input("Enter your question: ")
-    print("Complexity score:", calculate_complexity(query))
-    print("Selected model:", select_model(query))
+    print("Complexity:", calculate_complexity(query))
+    print("Model:", select_model(query))

@@ -1,66 +1,98 @@
-import sqlite3
+import os
+import psycopg
 import numpy as np
-from pathlib import Path
 
-DB_PATH = Path(__file__).resolve().parent / "semantic_route.db"
+from dotenv import load_dotenv
+from psycopg.rows import dict_row
 
-def initialize_database(db_path=DB_PATH):
-    conn = sqlite3.connect(db_path)
-    cursor = conn.cursor()
+load_dotenv()
 
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS cache (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            query TEXT,
-            answer TEXT,
-            embedding BLOB
-        )
-    """)
+def connect():
+    return psycopg.connect(
+        os.environ["DATABASE_URL"],
+        connect_timeout=10
+    )
 
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS request_logs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            query TEXT,
-            cache_hit INTEGER,
-            model TEXT,
-            similarity REAL,
-            input_tokens INTEGER,
-            output_tokens INTEGER,
-            cost REAL,
-            latency REAL,
-            timestamp TEXT DEFAULT CURRENT_TIMESTAMP
-        )
-    """)
+def initialize_database():
+    with connect() as conn:
+        with conn.cursor() as cursor:
 
-    conn.commit()
-    conn.close()
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS cache (
+                    id SERIAL PRIMARY KEY,
+                    query TEXT NOT NULL,
+                    answer TEXT NOT NULL,
+                    embedding BYTEA NOT NULL
+                )
+            """)
 
-def save_cache(query, answer, embedding, db_path=DB_PATH):
-    conn = sqlite3.connect(db_path)
-    cursor = conn.cursor()
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS request_logs (
+                    id SERIAL PRIMARY KEY,
+                    query TEXT,
+                    cache_hit BOOLEAN,
+                    model TEXT,
+                    similarity DOUBLE PRECISION,
+                    input_tokens INTEGER,
+                    output_tokens INTEGER,
+                    cost DOUBLE PRECISION,
+                    latency DOUBLE PRECISION,
+                    timestamp TIMESTAMPTZ DEFAULT NOW()
+                )
+            """)
 
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS daily_usage (
+                    day DATE PRIMARY KEY,
+                    requests INTEGER NOT NULL DEFAULT 0
+                )
+            """)
+
+def reserve_request(limit=10):
+    with connect() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO daily_usage (day, requests)
+                VALUES (CURRENT_DATE, 1)
+                ON CONFLICT (day)
+                DO UPDATE SET
+                    requests = daily_usage.requests + 1
+                WHERE daily_usage.requests < %s
+                RETURNING requests
+            """, (limit,))
+
+            return cursor.fetchone() is not None
+
+def save_cache(query, answer, embedding):
     binary_embedding = embedding.astype(np.float64).tobytes()
 
-    cursor.execute("""
-        INSERT INTO cache (query, answer, embedding)
-        VALUES (?, ?, ?)
-    """, (query, answer, binary_embedding))
+    with connect() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO cache (query, answer, embedding)
+                VALUES (%s, %s, %s)
+            """, (query, answer, binary_embedding))
 
-    conn.commit()
-    conn.close()
+def load_cache():
+    with connect() as conn:
+        with conn.cursor() as cursor:
 
-def load_cache(db_path=DB_PATH):
-    conn = sqlite3.connect(db_path)
-    cursor = conn.cursor()
+            cursor.execute("""
+                SELECT query, answer, embedding
+                FROM cache
+                ORDER BY id DESC
+                LIMIT 1000
+            """)
 
-    cursor.execute("SELECT query, answer, embedding FROM cache")
-    rows = cursor.fetchall()
+            rows = cursor.fetchall()
 
     entries = []
 
     for query, answer, binary_embedding in rows:
+
         embedding = np.frombuffer(
-            binary_embedding, dtype=np.float64
+            binary_embedding,
+            dtype=np.float64
         )
 
         entries.append({
@@ -69,48 +101,39 @@ def load_cache(db_path=DB_PATH):
             "embedding": embedding
         })
 
-    conn.close()
-
     return entries
 
-def log_request(data, db_path=DB_PATH):
-    conn = sqlite3.connect(db_path)
-    cursor = conn.cursor()
+def log_request(data):
+    with connect() as conn:
+        with conn.cursor() as cursor:
 
-    cursor.execute("""
-        INSERT INTO request_logs (
-            query, cache_hit, model, similarity,
-            input_tokens, output_tokens, cost, latency
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    """, (
-        data["query"],
-        int(data["cache_hit"]),
-        data["model"],
-        data["similarity"],
-        data["input_tokens"],
-        data["output_tokens"],
-        data["cost"],
-        data["latency"]
-    ))
+            cursor.execute("""
+                INSERT INTO request_logs (
+                    query, cache_hit, model, similarity,
+                    input_tokens, output_tokens, cost, latency
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            """, (
+                data["query"],
+                data["cache_hit"],
+                data["model"],
+                data["similarity"],
+                data["input_tokens"],
+                data["output_tokens"],
+                data["cost"],
+                data["latency"]
+            ))
 
-    conn.commit()
-    conn.close()
+def get_logs():
+    with connect() as conn:
+        with conn.cursor(row_factory=dict_row) as cursor:
+            cursor.execute("""
+                SELECT * FROM request_logs
+                ORDER BY id DESC
+            """)
 
-def get_logs(db_path=DB_PATH):
-    conn = sqlite3.connect(db_path)
-    conn.row_factory = sqlite3.Row
-
-    cursor = conn.cursor()
-    cursor.execute(
-        "SELECT * FROM request_logs ORDER BY id DESC"
-    )
-
-    rows = [dict(row) for row in cursor.fetchall()]
-
-    conn.close()
-    return rows
+            return cursor.fetchall()
 
 if __name__ == "__main__":
     initialize_database()
-    print("Database initialized successfully")
+    print("Neon database initialized successfully")

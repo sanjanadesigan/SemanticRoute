@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SemanticRoute</title>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 1000px;
+            margin: 40px auto;
+            padding: 20px;
+            background: #fff;
+            color: #222;
+        }
+
+        textarea {
+            width: 100%;
+            box-sizing: border-box;
+            padding: 12px;
+            font: inherit;
+        }
+
+        button {
+            padding: 10px 20px;
+            cursor: pointer;
+            font: inherit;
+        }
+
+        section {
+            margin-top: 30px;
+            padding-top: 15px;
+            border-top: 1px solid #ccc;
+        }
+
+        pre {
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            font: inherit;
+            line-height: 1.6;
+        }
+
+        table {
+            border-collapse: collapse;
+            width: 100%;
+            font-size: 14px;
+        }
+
+        th, td {
+            border: 1px solid #ddd;
+            padding: 10px;
+            text-align: left;
+        }
+
+        .table-container {
+            overflow-x: auto;
+        }
+    </style>
+</head>
+
+<body>
+
+    <h1>SemanticRoute</h1>
+
+    <p>Semantic caching and cost-aware LLM routing</p>
+    <p>Free-tier AI inference | Public demonstration</p>
+
+    <p>
+        This demo uses a shared cache.
+        Do not submit personal or confidential information.
+    </p>
+
+    <section>
+
+        <h2>Ask a question</h2>
+
+        <textarea
+            id="query"
+            rows="4"
+            maxlength="1000"
+            placeholder="Enter your question">
+        </textarea>
+
+        <p>
+            <label for="threshold">Similarity threshold:</label>
+
+            <input
+                id="threshold"
+                type="number"
+                min="0.85"
+                max="1"
+                step="0.01"
+                value="0.85">
+        </p>
+
+        <button id="submit" onclick="askQuestion()">
+            Submit
+        </button>
+
+        <p id="status"></p>
+
+    </section>
+
+    <section>
+
+        <h2>Answer</h2>
+
+        <pre id="answer">No question submitted.</pre>
+
+        <pre id="details"></pre>
+
+    </section>
+
+    <section>
+
+        <h2>Analytics</h2>
+
+        <pre id="metrics">Loading metrics...</pre>
+
+    </section>
+
+    <section>
+
+        <h2>Request history</h2>
+
+        <div class="table-container">
+
+            <table>
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Model</th>
+                        <th>Cache hit</th>
+                        <th>Similarity</th>
+                        <th>Input tokens</th>
+                        <th>Output tokens</th>
+                        <th>Cost ($)</th>
+                        <th>Latency (s)</th>
+                    </tr>
+                </thead>
+
+                <tbody id="logs"></tbody>
+
+            </table>
+
+        </div>
+
+        <p>
+            Latency is measured by the gateway.
+            Costs are hypothetical generation API estimates,
+            excluding embedding costs.
+        </p>
+
+    </section>
+
+    <script>
+
+        async function askQuestion() {
+
+            const query = document.getElementById("query").value.trim();
+            const threshold = Number(
+                document.getElementById("threshold").value
+            );
+
+            const button = document.getElementById("submit");
+            const status = document.getElementById("status");
+
+            if (!query) {
+                status.textContent = "Enter a question.";
+                return;
+            }
+
+            button.disabled = true;
+            status.textContent = "Processing...";
+            document.getElementById("answer").textContent = "";
+            document.getElementById("details").textContent = "";
+
+            try {
+
+                const response = await fetch("/query", {
+                    method: "POST",
+
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+
+                    body: JSON.stringify({
+                        query: query,
+                        threshold: threshold
+                    })
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(
+                        typeof data.detail === "string"
+                            ? data.detail
+                            : "Invalid request"
+                    );
+                }
+
+                document.getElementById("answer").textContent =
+                    data.answer;
+
+                document.getElementById("details").textContent =
+
+                    "Cache status: " +
+                    (data.cache_hit ? "Hit" : "Miss") + "\n" +
+
+                    "Model: " + data.model + "\n" +
+
+                    "Complexity: " + data.complexity + "\n" +
+
+                    "Similarity: " +
+                    (data.similarity == null
+                        ? "N/A"
+                        : data.similarity.toFixed(4)) + "\n" +
+
+                    "Input tokens: " + data.input_tokens + "\n" +
+
+                    "Output tokens: " + data.output_tokens + "\n" +
+
+                    "Latency: " +
+                    data.latency.toFixed(3) + " seconds\n" +
+
+                    "Estimated cost: $" +
+                    data.cost.toFixed(8);
+
+                status.textContent = "Completed";
+
+                await refreshAnalytics();
+
+            } catch (error) {
+
+                status.textContent = error.message;
+
+            } finally {
+
+                button.disabled = false;
+
+            }
+
+        }
+
+        async function refreshAnalytics() {
+
+            try {
+
+                const response = await fetch("/metrics");
+
+                if (!response.ok) {
+                    throw new Error("Metrics unavailable");
+                }
+
+                const data = await response.json();
+
+                document.getElementById("metrics").textContent =
+
+                    "Total requests: " +
+                    data.total_requests + "\n" +
+
+                    "Cache hit rate: " +
+                    data.cache_hit_rate.toFixed(2) + "%\n" +
+
+                    "LLM calls: " +
+                    data.llm_calls + "\n" +
+
+                    "Small model calls: " +
+                    data.small_model_calls + "\n" +
+
+                    "Large model calls: " +
+                    data.large_model_calls + "\n" +
+
+                    "Total estimated cost: $" +
+                    data.total_cost.toFixed(8) + "\n" +
+
+                    "Average latency: " +
+                    data.average_latency.toFixed(3) + " s\n" +
+
+                    "P95 latency: " +
+                    data.p95_latency.toFixed(3) + " s";
+
+                const logsResponse = await fetch("/logs");
+
+                if (!logsResponse.ok) {
+                    throw new Error("Logs unavailable");
+                }
+
+                const logs = await logsResponse.json();
+
+                const table = document.getElementById("logs");
+                table.replaceChildren();
+
+                for (const log of logs) {
+
+                    const row = document.createElement("tr");
+
+                    const values = [
+                        log.id,
+                        log.model,
+                        log.cache_hit ? "Yes" : "No",
+                        log.similarity == null
+                            ? "N/A"
+                            : log.similarity.toFixed(4),
+                        log.input_tokens,
+                        log.output_tokens,
+                        log.cost.toFixed(8),
+                        log.latency.toFixed(3)
+                    ];
+
+                    for (const value of values) {
+
+                        const cell = document.createElement("td");
+
+                        cell.textContent = value;
+                        row.appendChild(cell);
+
+                    }
+
+                    table.appendChild(row);
+
+                }
+
+            } catch (error) {
+
+                document.getElementById("metrics").textContent =
+                    error.message;
+
+            }
+
+        }
+
+        refreshAnalytics();
+
+    </script>
+
+</body>
+</html>
