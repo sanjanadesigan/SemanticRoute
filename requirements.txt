@@ -1,0 +1,6 @@
+numpy
+requests
+fastapi
+uvicorn
+streamlit
+pandas
